@@ -1,12 +1,13 @@
 // 检测器接口。换模型时只要另写一个有同样两个方法的类，界面代码不用动：
 //   load()          -> Promise<{backend}>      准备模型
-//   detect(source)  -> Promise<{boxes, ms}>    boxes: 原图坐标 [{x,y,w,h,score}]
+//   detect(source, rect) -> Promise<{boxes, ms}>  只看 rect 这一块（默认整张），
+//                           boxes 是整张图的坐标 [{x,y,w,h,score}]
 const SIZE = 1024;
 const STRIDE = 32;
 
 /** 长边缩到 SIZE，右侧和下侧补灰到 32 的倍数，转成 CHW float32。 */
-export function preprocess(source) {
-  const sw = source.width, sh = source.height;
+export function preprocess(source, rect = { x: 0, y: 0, w: source.width, h: source.height }) {
+  const sw = rect.w, sh = rect.h;
   const scale = SIZE / Math.max(sw, sh);
   const w = Math.max(1, Math.round(sw * scale)), h = Math.max(1, Math.round(sh * scale));
   const W = Math.ceil(w / STRIDE) * STRIDE, H = Math.ceil(h / STRIDE) * STRIDE;
@@ -16,7 +17,7 @@ export function preprocess(source) {
   g.fillStyle = 'rgb(114,114,114)';
   g.fillRect(0, 0, W, H);
   g.imageSmoothingQuality = 'high';
-  g.drawImage(source, 0, 0, w, h);
+  g.drawImage(source, rect.x, rect.y, sw, sh, 0, 0, w, h);
   const px = g.getImageData(0, 0, W, H).data, n = W * H, data = new Float32Array(3 * n);
   for (let i = 0; i < n; i++) {
     data[i] = px[4 * i] / 255;
@@ -64,9 +65,11 @@ export class LocalYoloDetector {
     return this.ready;
   }
 
-  async detect(source) {
+  async detect(source, rect) {
     await this.load();
-    const input = preprocess(source);
-    return this.call({ type: 'detect', ...input }, [input.data.buffer]);
+    const input = preprocess(source, rect);
+    const r = await this.call({ type: 'detect', ...input }, [input.data.buffer]);
+    if (rect) for (const b of r.boxes) { b.x += rect.x; b.y += rect.y; }
+    return r;
   }
 }

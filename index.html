@@ -20,11 +20,13 @@
   <p id="empty">正对钢筋端面拍照，<br>让整捆钢筋占满画面
     <small>照片只在手机上处理，不会上传<br>仅供测试和个人使用 · <a href="https://github.com/look67878/rebar-counter-app">源码（AGPL-3.0）</a></small></p>
 </main>
+<div id="bundles" aria-label="每捆根数，点一下删除"></div>
 <p id="status" role="status"></p>
 <nav>
   <button id="undo" type="button" disabled>撤销</button>
   <label class="primary">拍照<input id="camera" type="file" accept="image/*" capture="environment"></label>
   <label>相册<input id="album" type="file" accept="image/*"></label>
+  <button id="lasso" type="button" aria-pressed="false" disabled>圈一捆</button>
   <button id="reset" type="button">全图</button>
 </nav>
 <script type="module" src="js/app.js"></script>
