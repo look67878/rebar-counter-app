@@ -44,8 +44,8 @@ export class Session {
   }
 
   /** 点在圆点上则删除，点在空处则添加；有圈时点在圈外返回 'outside'。
-      minHit 是手指能点准的最小半径（图片像素）。 */
-  tap(x, y, minHit = 0) {
+      minHit 是手指能点准的最小半径（图片像素）。canAdd 为 false（点在照片外或黑边上）时只能删，否则返回 'border'。 */
+  tap(x, y, minHit = 0, canAdd = true) {
     const home = this.regions.length ? this.regions.find((r) => inside(r.poly, x, y)) : this.whole;
     let hit = null, owner = home, best = Infinity;
     for (const set of home ? [home] : this.sets) {
@@ -54,6 +54,7 @@ export class Session {
         if (d < best && d <= Math.max(m.r * 0.8, minHit)) { best = d; hit = m; owner = set; }
       }
     }
+    if (!hit && !canAdd) return 'border';
     if (!owner) return 'outside';
     this.save();
     const items = hit ? owner.items.filter((m) => m !== hit) : [...owner.items, { x, y, r: owner.radius, manual: true }];

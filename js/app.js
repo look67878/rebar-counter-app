@@ -1,8 +1,9 @@
 import { LocalYoloDetector } from './detector.js';
+import { clampView, DOUBLE_TAP_ZOOM, fitView, Gestures, isZoomed, refitView, zoomView } from './gesture.js';
 import { placeLabels } from './label.js';
 import { bounds, cropFor, strokeToPolygon } from './region.js';
 import { Session } from './session.js';
-import { trimBorders } from './trim.js';
+import { insideBlackBands, trimBorders } from './trim.js';
 import { fitToScreen, measure } from './viewport.js';
 
 const $ = (id) => document.getElementById(id);
@@ -17,7 +18,8 @@ const detector = new LocalYoloDetector(params.get('backend') || 'auto');
 let source = null, image = null, session = new Session(), busy = false;
 let drawing = false, stroke = null, flash = null; // flash: 正在闪的圈
 const tech = {}; // 技术细节只在 i 按钮里显示
-let view = { s: 1, x: 0, y: 0 }, fit = 1;
+let view = { s: 1, x: 0, y: 0 };
+let content = null; // 照片里真正有内容的范围，没裁干净的黑边不算
 
 const status = (text, isError = false) => {
   $('status').textContent = text;
@@ -26,6 +28,7 @@ const status = (text, isError = false) => {
 
 // ---------- 画面 ----------
 function draw() {
+  canvas.dataset.view = JSON.stringify(view); // 给自动测试看
   const dpr = devicePixelRatio || 1;
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.clearRect(0, 0, canvas.width, canvas.height);
@@ -132,6 +135,7 @@ function refresh() {
     del.setAttribute('aria-label', `删除第${i + 1}捆的圈`);
     del.onclick = () => {
       if (busy) return;
+      gestures.flush();
       session.removeRegion(r.id);
       status(session.regions.length ? '已删除这个圈，可以撤销' : '圈都删掉了，恢复整张计数');
       refresh();
@@ -142,93 +146,95 @@ function refresh() {
   draw();
 }
 
-function resize() {
-  if (canvas.width === Math.round(canvas.clientWidth * devicePixelRatio) && canvas.height === Math.round(canvas.clientHeight * devicePixelRatio)) return;
-  const dpr = devicePixelRatio || 1, { clientWidth: w, clientHeight: h } = canvas;
-  canvas.width = Math.round(w * dpr);
-  canvas.height = Math.round(h * dpr);
-  resetView();
-}
+let box = { w: 0, h: 0 }; // 画面大小
+const size = () => ({ w: source.width, h: source.height });
 
-function resetView() {
-  if (image) {
-    const { clientWidth: w, clientHeight: h } = canvas;
-    fit = Math.min(w / source.width, h / source.height);
-    view = { s: fit, x: (w - source.width * fit) / 2, y: (h - source.height * fit) / 2 };
-  }
+function resize() {
+  const dpr = devicePixelRatio || 1, was = box;
+  const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+  if (canvas.width === w && canvas.height === h && was.w) return;
+  gestures.flush();
+  canvas.width = w;
+  canvas.height = h;
+  box = { w: canvas.clientWidth, h: canvas.clientHeight };
+  if (image) view = refitView(view, size(), was, box);
   draw();
 }
 
-// ---------- 手势：单指点按增删 / 拖动，双指缩放 ----------
-const fingers = new Map();
-let moved = false;
-
-function zoomAt(x, y, k) {
-  const s = Math.max(fit, Math.min(Math.max(fit * 12, 2), view.s * k)), q = s / view.s;
-  view = { s, x: x - (x - view.x) * q, y: y - (y - view.y) * q };
+function resetView() {
+  if (image) view = fitView(size(), box);
+  draw();
 }
 
+// ---------- 手势：点按增删，双击或双指放大；照片平时不动，放大后才能拖 ----------
 const local = (e) => {
   const r = canvas.getBoundingClientRect();
   return { x: e.clientX - r.left, y: e.clientY - r.top };
 };
-
 const toSource = (p) => ({ x: (p.x - view.x) / view.s, y: (p.y - view.y) / view.s });
+const clamp = (v, max) => Math.max(0, Math.min(max, v));
+let lastPoint = null; // 圈线最后一点的屏幕位置
+let pinchView = view; // 双指刚放下时的画面
 
-canvas.addEventListener('pointerdown', (e) => {
-  canvas.setPointerCapture(e.pointerId);
-  const p = local(e);
-  if (!fingers.size) {
-    moved = false;
-    if (drawing && !busy) stroke = [toSource(p)];
-  }
-  fingers.set(e.pointerId, { ...p, x0: p.x, y0: p.y });
-  if (fingers.size > 1) { moved = true; stroke = null; } // 第二根手指放上来就是要缩放，不画了
-});
-
-canvas.addEventListener('pointermove', (e) => {
-  const f = fingers.get(e.pointerId);
-  if (!f || !image) return;
-  const p = local(e);
-  if (stroke) {
-    if (Math.hypot(p.x - f.x, p.y - f.y) < 3) return;
-    stroke.push(toSource(p));
-  } else if (fingers.size === 1) {
-    if (!moved && Math.hypot(p.x - f.x0, p.y - f.y0) < 8) return;
-    moved = true;
-    view.x += p.x - f.x;
-    view.y += p.y - f.y;
-  } else {
-    const o = [...fingers].find(([id]) => id !== e.pointerId)[1];
-    zoomAt(o.x, o.y, Math.hypot(p.x - o.x, p.y - o.y) / Math.max(1, Math.hypot(f.x - o.x, f.y - o.y)));
-  }
-  f.x = p.x;
-  f.y = p.y;
-  draw();
-});
-
-canvas.addEventListener('pointerup', (e) => {
-  const f = fingers.get(e.pointerId);
-  fingers.delete(e.pointerId);
-  if (stroke) {
+const gestures = new Gestures({
+  down(p) {
+    if (drawing && !busy) { stroke = [toSource(p)]; lastPoint = p; }
+  },
+  drag(p, dx, dy) {
+    if (!image) return;
+    if (stroke) {
+      if (Math.hypot(p.x - lastPoint.x, p.y - lastPoint.y) < 3) return;
+      stroke.push(toSource(p));
+      lastPoint = p;
+    } else if (!drawing && isZoomed(view, size(), box)) view = clampView({ s: view.s, x: view.x + dx, y: view.y + dy }, size(), box);
+    else return;
+    draw();
+  },
+  drop() {
+    if (!stroke) return;
     const poly = strokeToPolygon(stroke, 24 / view.s);
     stroke = null;
     if (poly) countInside(poly.map((p) => ({ x: clamp(p.x, source.width), y: clamp(p.y, source.height) })));
     else { status('圈太小了，再画一次'); draw(); }
-    return;
-  }
-  if (!f || moved || !image || busy || drawing) return;
-  const p = toSource({ x: f.x0, y: f.y0 });
-  if (p.x < 0 || p.y < 0 || p.x > source.width || p.y > source.height) return;
-  status({ added: '已添加 1 根', removed: '已去掉 1 根', outside: '这里在圈外，不计数' }[session.tap(p.x, p.y, 8 / view.s)]);
-  refresh();
+  },
+  abort() { stroke = null; draw(); }, // 第二根手指放上来就是要缩放，不画了
+  pinchStart() { pinchView = view; },
+  pinch(from, k, to) {
+    if (!image) return;
+    view = zoomView(pinchView, size(), box, from, k, to);
+    draw();
+  },
+  tap(p) {
+    stroke = null;
+    if (!image || busy) return;
+    if (drawing) return status('圈太小了，再画一次');
+    const { x, y } = toSource(p), c = content;
+    const onPhoto = x >= c.x && y >= c.y && x <= c.x + c.w && y <= c.y + c.h;
+    const done = session.tap(x, y, 8 / view.s, onPhoto);
+    status({ added: '已添加 1 根', removed: '已去掉 1 根', outside: '这里在圈外，不计数', border: '这里不是照片，不计数' }[done]);
+    refresh();
+  },
+  doubleTap(p) {
+    stroke = null;
+    if (!image) return;
+    if (isZoomed(view, size(), box)) return resetView();
+    view = zoomView(view, size(), box, p, DOUBLE_TAP_ZOOM);
+    draw();
+  },
 });
-const clamp = (v, max) => Math.max(0, Math.min(max, v));
-canvas.addEventListener('pointercancel', (e) => { fingers.delete(e.pointerId); stroke = null; draw(); });
+
+canvas.addEventListener('pointerdown', (e) => {
+  canvas.setPointerCapture(e.pointerId);
+  gestures.down(e.pointerId, local(e));
+});
+canvas.addEventListener('pointermove', (e) => gestures.move(e.pointerId, local(e)));
+canvas.addEventListener('pointerup', (e) => gestures.up(e.pointerId));
+canvas.addEventListener('pointercancel', (e) => gestures.cancel(e.pointerId));
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
-  const p = local(e);
-  zoomAt(p.x, p.y, Math.exp(-e.deltaY / 400));
+  if (!image) return;
+  gestures.flush();
+  view = zoomView(view, size(), box, local(e), Math.exp(-e.deltaY / 400));
   draw();
 }, { passive: false });
 
@@ -243,10 +249,10 @@ function toCanvas(img, r, maxSide) {
   return c;
 }
 
-/** 找出截图里照片的位置（在缩小的图上找，再换算回去）。 */
-function photoRect(bmp) {
+/** 在缩小的图上找一个范围（find 是 trim.js 里的函数），再换算回原图。 */
+function locate(bmp, find) {
   const all = { x: 0, y: 0, w: bmp.width, h: bmp.height }, c = toCanvas(bmp, all, 800);
-  const t = trimBorders(c.getContext('2d').getImageData(0, 0, c.width, c.height).data, c.width, c.height);
+  const t = find(c.getContext('2d').getImageData(0, 0, c.width, c.height).data, c.width, c.height);
   if (t.w === c.width && t.h === c.height) return all;
   const kx = bmp.width / c.width, ky = bmp.height / c.height;
   return { x: t.x * kx, y: t.y * ky, w: t.w * kx, h: t.h * ky };
@@ -278,10 +284,12 @@ async function openPhoto(file) {
   await working(async () => {
     status('正在打开照片…');
     const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
-    const rect = photoRect(bmp), trimmed = rect.w < bmp.width || rect.h < bmp.height;
+    const rect = locate(bmp, trimBorders), trimmed = rect.w < bmp.width || rect.h < bmp.height;
     source = toCanvas(bmp, rect, MAX_SOURCE);
     bmp.close();
     image = toCanvas(source, { x: 0, y: 0, w: source.width, h: source.height }, MAX_VIEW);
+    content = locate(source, insideBlackBands);
+    gestures.discard();
     session = new Session([], Math.max(source.width, source.height));
     drawing = false;
     document.body.classList.remove('home');
@@ -295,7 +303,7 @@ async function openPhoto(file) {
     const r = await detector.detect(source);
     session = new Session(r.boxes, Math.max(source.width, source.height));
     remember(r);
-    status(`${trimmed ? '已裁掉边框 · ' : ''}点空处加，点圆点去掉`);
+    status(`${trimmed ? '已裁边 · ' : ''}点空处加，点圆点去掉，双击放大`);
   });
 }
 
@@ -322,13 +330,14 @@ for (const id of ['camera', 'album']) {
     e.target.value = ''; // 允许连续选同一张
   });
 }
-$('undo').addEventListener('click', () => { session.undo(); status('已撤销'); refresh(); });
+$('undo').addEventListener('click', () => { gestures.flush(); session.undo(); status('已撤销'); refresh(); });
 $('lasso').addEventListener('click', () => {
+  gestures.flush();
   drawing = !drawing;
   status(drawing ? '绕着一捆画一圈，或斜着拖出一个方框' : '已取消圈选');
   refresh();
 });
-$('reset').addEventListener('click', resetView);
+$('reset').addEventListener('click', () => { gestures.flush(); resetView(); });
 fitToScreen(document.body);
 new ResizeObserver(resize).observe(canvas); // 旋转手机、出现捆数条时画面大小会变
 resize();

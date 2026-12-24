@@ -4,16 +4,42 @@ const TOL = 14;        // 和底色差多少以内算同一种颜色
 const BUSY = 0.25;     // 一行里超过这么多不是底色，才算照片内容（状态栏的字很稀）
 const SHARP = 0.6;     // 真正的照片边缘，紧挨着的行应该大部分不是底色
 const BLACK = 16;       // 这么暗算黑边
+const BUTTON = 0.1;   // 黑边里的按钮最多占画面这么高
 const MIN_KEEP = 0.15; // 留下的面积太小就当作没认出来
 
 /** rgba: 像素数据（建议先缩到长边 800 左右）。返回要保留的 {x,y,w,h}。 */
 export function trimBorders(rgba, w, h) {
   const all = { x: 0, y: 0, w, h };
-  const rows = span(rgba, w, all, true);
-  const r1 = { x: 0, y: rows[0], w, h: rows[1] - rows[0] };
-  const cols = span(rgba, w, r1, false);
-  const r2 = { x: cols[0], y: r1.y, w: cols[1] - cols[0], h: r1.h };
-  return r2.w * r2.h < MIN_KEEP * w * h ? all : r2;
+  let r = all;
+  // 截图里可能还套着一张截图（外面一层灰边，里面一层黑边），所以裁到不变为止
+  for (let layer = 0; layer < 4; layer++) {
+    const rows = span(rgba, w, r, true);
+    const r1 = { ...r, y: rows[0], h: rows[1] - rows[0] };
+    const cols = span(rgba, w, r1, false);
+    const next = { ...r1, x: cols[0], w: cols[1] - cols[0] };
+    if (next.w * next.h < MIN_KEEP * w * h || (next.w === r.w && next.h === r.h)) break;
+    r = next;
+  }
+  return r;
+}
+
+/** 没敢裁掉的黑边也不是照片，点在上面不该加圆点。返回去掉这些黑边后的 {x,y,w,h}。
+    从边上往里数几乎全黑的行；中间夹着的几个小按钮也算黑边。 */
+export function insideBlackBands(rgba, w, h) {
+  const lit = (x, y) => { const p = 4 * (y * w + x); return rgba[p] > BLACK || rgba[p + 1] > BLACK || rgba[p + 2] > BLACK; };
+  const band = (n, m, at) => {
+    let end = 0, gap = 0;
+    for (let i = 0; i < n && gap <= n * BUTTON; i++) {
+      let k = 0;
+      for (let j = 0; j < m; j++) k += at(i, j);
+      if (k <= 0.02 * m) { end = i + 1; gap = 0; } else gap = k > 0.6 * m ? n : gap + 1;
+    }
+    return end;
+  };
+  const top = band(h, w, (i, j) => lit(j, i)), bottom = band(h, w, (i, j) => lit(j, h - 1 - i));
+  const left = band(w, h, (i, j) => lit(i, j)), right = band(w, h, (i, j) => lit(w - 1 - i, j));
+  const r = { x: left, y: top, w: w - left - right, h: h - top - bottom };
+  return r.w * r.h > 0 && r.w > 0 ? r : { x: 0, y: 0, w, h };
 }
 
 function span(px, stride, r, byRow) {
