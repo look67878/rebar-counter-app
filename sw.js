@@ -1,13 +1,13 @@
 // 离线缓存。改了网页文件或模型后 VERSION 要变，手机才会更新。
 // 公开网站由 tools/deploy_pages.py 自动填；只在本地用时手动加一。
-const VERSION = 'a70887894e3e';
+const VERSION = '22fd0c8fed1e';
 // 同一个 github.io 域名下的网站共用缓存空间，所以带前缀，只清理自己的
 const PREFIX = 'rebar-counter-';
 const CACHE = PREFIX + VERSION;
 // 安装时一次存齐，之后随时可以断网
 const FILES = ['./', 'style.css', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
   'js/app.js', 'js/config.js', 'js/detector.js', 'js/postprocess.js', 'js/region.js', 'js/session.js',
-  'js/trim.js', 'js/worker.js',
+  'js/trim.js', 'js/viewport.js', 'js/worker.js',
   'vendor/ort.wasm.min.mjs', 'vendor/ort-wasm-simd-threaded.mjs', 'vendor/ort-wasm-simd-threaded.wasm',
   'model/rebar-int8.onnx'];
 

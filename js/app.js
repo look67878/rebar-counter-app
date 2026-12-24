@@ -2,18 +2,20 @@ import { LocalYoloDetector } from './detector.js';
 import { bounds, cropFor, strokeToPolygon } from './region.js';
 import { Session } from './session.js';
 import { trimBorders } from './trim.js';
+import { fitToScreen, measure } from './viewport.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('view'), g = canvas.getContext('2d');
 const MAX_SOURCE = 4096; // 识别用的图最长边：圈选放大时要用原始清晰度，再大 iPhone 画布放不下
 const MAX_VIEW = 2048;   // 显示用的图最长边，拖动时才流畅
-const COLORS = ['#00a86b', '#2f7df6', '#c03fd0', '#d8345f', '#0f9fb5', '#7a5af0'];
+const COLORS = ['#00805a', '#1f6be0', '#a62fb5', '#c92a54', '#0b7f92', '#6544d6'];
 
 const params = new URLSearchParams(location.search);
 const detector = new LocalYoloDetector(params.get('backend') || 'auto');
 // source 是裁掉黑边的清晰原图，所有坐标都按它算；image 是同一张图的显示版
 let source = null, image = null, session = new Session(), busy = false;
 let drawing = false, stroke = null;
+const tech = {}; // 技术细节只在 i 按钮里显示
 let view = { s: 1, x: 0, y: 0 }, fit = 1;
 
 const status = (text, isError = false) => {
@@ -82,7 +84,8 @@ function tag(region, i) { // 圈左上角的名字和根数
 }
 
 function refresh() {
-  $('total').textContent = image ? session.count : '–';
+  $('total').textContent = session.count;
+  $('total').classList.toggle('none', !image);
   $('undo').disabled = !session.history.length;
   $('lasso').disabled = !image;
   $('lasso').setAttribute('aria-pressed', drawing);
@@ -219,7 +222,8 @@ async function working(job) {
   document.body.classList.add('busy');
   try { await job(); } catch (e) {
     console.error(e);
-    status(`识别失败：${e.message}。可以手动点。`, true);
+    tech.error = e.message;
+    status(image ? '自动识别没成功，可以手动点着数' : '这张照片打不开，换一张试试', true);
   } finally {
     busy = false;
     document.body.classList.remove('busy');
@@ -227,7 +231,11 @@ async function working(job) {
   }
 }
 
-const took = (r) => `用时 ${(r.ms / 1000).toFixed(1)} 秒（${r.backend}）`;
+
+function remember(r) {
+  Object.assign(tech, { ms: r.ms, backend: r.backend });
+  if (!$('info').hidden) showInfo();
+}
 
 async function openPhoto(file) {
   if (!file || busy) return;
@@ -240,15 +248,18 @@ async function openPhoto(file) {
     image = toCanvas(source, { x: 0, y: 0, w: source.width, h: source.height }, MAX_VIEW);
     session = new Session([], Math.max(source.width, source.height));
     drawing = false;
-    $('empty').hidden = true;
+    document.body.classList.remove('home');
     refresh();
+    resize();
     resetView();
     $('total').textContent = '…';
+    $('total').classList.add('none');
     status('正在数，请稍等…');
     await offlineReady;
     const r = await detector.detect(source);
     session = new Session(r.boxes, Math.max(source.width, source.height));
-    status(`${trimmed ? '已去掉边框 · ' : ''}${took(r)} · 点空处加，点圆点去掉`);
+    remember(r);
+    status(`${trimmed ? '已裁掉四周边框。' : ''}漏了点空处补上，多了点圆点去掉`);
   });
 }
 
@@ -260,7 +271,8 @@ async function countInside(poly) {
     try {
       const r = await detector.detect(source, cropFor(poly, source.width, source.height, session.endSize));
       const added = session.addRegion(poly, r.boxes);
-      status(`第${session.regions.length}捆 ${added.items.length} 根 · ${took(r)}`);
+      remember(r);
+      status(`第${session.regions.length}捆数好了，${added.items.length} 根`);
     } catch (e) {
       session.addRegion(poly, []); // 识别不了也留下圈，可以手动点
       throw e;
@@ -281,9 +293,61 @@ $('lasso').addEventListener('click', () => {
   refresh();
 });
 $('reset').addEventListener('click', resetView);
+fitToScreen(document.body);
 new ResizeObserver(resize).observe(canvas); // 旋转手机、出现捆数条时画面大小会变
 resize();
 refresh();
+
+// ---------- 技术信息和更新 ----------
+async function showInfo() {
+  const probe = document.createElement('i');
+  probe.style.cssText = 'position:fixed;visibility:hidden;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)';
+  document.body.append(probe);
+  const pad = getComputedStyle(probe), m = measure();
+  const mode = ['standalone', 'fullscreen', 'minimal-ui'].find((d) => matchMedia(`(display-mode: ${d})`).matches);
+  const version = 'caches' in window ? (await caches.keys()).filter((k) => k.startsWith('rebar-counter-')).pop() : '';
+  const rows = {
+    识别方式: tech.backend || '还没准备好', 上次用时: tech.ms ? `${(tech.ms / 1000).toFixed(1)} 秒` : '–',
+    版本: version?.replace('rebar-counter-', '') || '未缓存', 打开方式: mode || '浏览器标签页',
+    // 按钮再被挤出屏幕时，截这一行就能查原因
+    屏幕: `页面 ${m.width}×${m.inner}，可见 ${Math.round(m.visual ?? m.inner)}，屏幕 ${m.screenW}×${m.screenH}，实用 ${document.body.offsetHeight}，边距 ${pad.paddingTop}/${pad.paddingBottom}`,
+  };
+  if (tech.error) rows.错误 = tech.error;
+  probe.remove();
+  $('details').replaceChildren(...Object.entries(rows).flatMap(([k, v]) => {
+    const dt = document.createElement('dt'), dd = document.createElement('dd');
+    dt.textContent = k;
+    dd.textContent = v;
+    return [dt, dd];
+  }));
+}
+$('infoBtn').addEventListener('click', () => {
+  const open = $('info').hidden;
+  if (open) showInfo();
+  $('info').hidden = !open;
+  $('infoBtn').setAttribute('aria-expanded', open);
+});
+
+$('update').addEventListener('click', async () => {
+  const reg = await navigator.serviceWorker?.getRegistration();
+  if (!reg) return location.reload();
+  status('正在检查更新…');
+  try {
+    await reg.update();
+    const next = reg.installing || reg.waiting;
+    if (!next) return status('已经是最新版');
+    status('正在下载新版，完成后会自动刷新…');
+    next.addEventListener('statechange', () => {
+      if (next.state === 'activated') location.reload();
+      if (next.state === 'redundant') status('更新没有成功，请稍后再试', true);
+    });
+  } catch { status('没有网络，暂时不能更新', true); }
+});
+
+// 新版装好时，如果还停在首页就直接换成新版；正在数照片则不打断，下次打开生效
+if (navigator.serviceWorker?.controller) {
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!image && !busy) location.reload(); });
+}
 
 // ---------- 启动 ----------
 async function setupOffline() {
@@ -292,7 +356,7 @@ async function setupOffline() {
       const reg = await navigator.serviceWorker.register('sw.js');
       // 等接管后再下载模型，这样第一次打开就会存好离线文件
       if (!navigator.serviceWorker.controller) {
-        status('第一次打开，正在下载离线文件（约 18 MB）…');
+        status('第一次打开，正在下载（约 18 MB），以后没网也能用');
         await new Promise((done) => {
           navigator.serviceWorker.addEventListener('controllerchange', done, { once: true });
           reg.installing?.addEventListener('statechange', (e) => e.target.state === 'redundant' && done());
@@ -307,12 +371,14 @@ const offlineReady = setupOffline();
 (async () => {
   await offlineReady;
   try {
-    if (!busy) status('正在准备识别模型，第一次要下载几十 MB…');
+    if (!busy) status('正在准备，第一次打开要多等一会儿…');
     const { backend } = await detector.load();
-    if (!image) status(`准备好了（${backend}）`);
+    tech.backend = backend;
+    if (!image) status('已就绪，可以拍照或从相册选图');
     document.body.dataset.ready = backend;
   } catch (e) {
     console.error(e);
-    status(`模型加载失败：${e.message}`, true);
+    tech.error = e.message;
+    status('没准备好，请连上网再打开一次', true);
   }
 })();
