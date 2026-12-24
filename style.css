@@ -30,7 +30,9 @@ body:not(.home) #empty { display: none; }
 
 #bundles { display: flex; gap: 6px; overflow-x: auto; padding: 8px 12px 0; }
 #bundles:empty { display: none; }
-#bundles button { flex: none; min-height: 44px; padding: 0 8px; border: 0; border-radius: 10px; color: #fff; font: inherit; font-size: 14px; font-weight: 600; }
+#bundles div { flex: none; display: flex; border-radius: 10px; }
+#bundles button { min-width: 44px; min-height: 44px; padding: 0 0 0 10px; border: 0; background: none; color: #fff; font: inherit; font-size: 14px; font-weight: 600; }
+#bundles button + button { padding: 0; }
 
 .statusbar { display: flex; align-items: center; padding-left: 16px; }
 #status { flex: 1; font-size: 14px; line-height: 1.3; color: #aab4bb; }

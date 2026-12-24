@@ -1,4 +1,5 @@
 import { LocalYoloDetector } from './detector.js';
+import { placeLabels } from './label.js';
 import { bounds, cropFor, strokeToPolygon } from './region.js';
 import { Session } from './session.js';
 import { trimBorders } from './trim.js';
@@ -14,7 +15,7 @@ const params = new URLSearchParams(location.search);
 const detector = new LocalYoloDetector(params.get('backend') || 'auto');
 // source 是裁掉黑边的清晰原图，所有坐标都按它算；image 是同一张图的显示版
 let source = null, image = null, session = new Session(), busy = false;
-let drawing = false, stroke = null;
+let drawing = false, stroke = null, flash = null; // flash: 正在闪的圈
 const tech = {}; // 技术细节只在 i 按钮里显示
 let view = { s: 1, x: 0, y: 0 }, fit = 1;
 
@@ -34,29 +35,37 @@ function draw() {
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  session.regions.forEach((r, i) => outline(r.poly, COLORS[i % COLORS.length]));
-  session.regions.forEach((r, i) => tag(r, i)); // 先画名字再画点，免得挡住圆点
+  session.regions.forEach((r, i) => outline(r.poly, COLORS[i % COLORS.length], r.id === flash));
+  tags(); // 先画名字再画点，免得挡住圆点
   session.sets.forEach((set, k) => set.items.forEach((m, i) => dot(m, i + 1, COLORS[k % COLORS.length])));
   if (stroke) outline(strokeToPolygon(stroke, 0) || stroke, '#ffd400');
 }
 
 const sx = (x) => x * view.s + view.x, sy = (y) => y * view.s + view.y;
 
-function outline(poly, color) {
+function outline(poly, color, bright = false) {
   g.beginPath();
   poly.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](sx(p.x), sy(p.y)));
   g.closePath();
   g.lineJoin = 'round';
-  for (const [w, c] of [[5, 'rgba(0,0,0,.55)'], [2.5, color]]) {
+  if (bright) {
+    g.globalAlpha = 0.25;
+    g.fillStyle = color;
+    g.fill();
+    g.globalAlpha = 1;
+  }
+  for (const [w, c] of bright ? [[11, '#fff'], [5, color]] : [[5, 'rgba(0,0,0,.55)'], [2.5, color]]) {
     g.lineWidth = w;
     g.strokeStyle = c;
     g.stroke();
   }
 }
 
+const dotRadius = (m) => Math.max(3, Math.min(16, m.r * view.s * 0.62));
+
 function dot(m, n, color) {
   const x = sx(m.x), y = sy(m.y);
-  const r = Math.max(3, Math.min(16, m.r * view.s * 0.62));
+  const r = dotRadius(m);
   g.beginPath();
   g.arc(x, y, r, 0, 7);
   g.fillStyle = m.manual ? '#ff8a00' : color;
@@ -72,15 +81,38 @@ function dot(m, n, color) {
   }
 }
 
-function tag(region, i) { // 圈左上角的名字和根数
-  const b = bounds(region.poly), text = `第${i + 1}捆 ${region.items.length}根`;
-  g.font = '600 13px system-ui, sans-serif';
-  const w = g.measureText(text).width + 14;
-  const x = Math.max(2, Math.min(canvas.clientWidth - w - 2, sx(b.x))), y = Math.max(2, sy(b.y) - 24);
-  g.fillStyle = COLORS[i % COLORS.length];
-  g.fillRect(x, y, w, 22);
-  g.fillStyle = '#fff';
-  g.fillText(text, x + w / 2, y + 11.5);
+function tags() { // 每捆的名字和根数，放在不挡圆点和别的圈的地方
+  if (!session.regions.length) return;
+  const font = '600 13px system-ui, sans-serif';
+  g.font = font;
+  const text = session.regions.map((r, i) => `第${i + 1}捆 ${r.items.length}根`);
+  const x = Math.max(0, sx(0)), y = Math.max(0, sy(0));
+  const area = { x, y, w: Math.min(canvas.clientWidth, sx(source.width)) - x, h: Math.min(canvas.clientHeight, sy(source.height)) - y };
+  const spots = placeLabels(session.regions.map((r, i) => ({
+    poly: r.poly.map((p) => ({ x: sx(p.x), y: sy(p.y) })),
+    dots: r.items.map((m) => ({ x: sx(m.x), y: sy(m.y), r: dotRadius(m) })),
+    w: g.measureText(text[i]).width + 14, h: 22,
+  })), area);
+  spots.forEach((b, i) => {
+    if (!b) return;
+    g.fillStyle = COLORS[i % COLORS.length];
+    g.beginPath();
+    if (b.badge) g.arc(b.x + b.w / 2, b.y + b.h / 2, b.w / 2, 0, 7); else g.rect(b.x, b.y, b.w, b.h);
+    g.fill();
+    g.fillStyle = '#fff';
+    g.fillText(b.badge ? i + 1 : text[i], b.x + b.w / 2, b.y + b.h / 2 + 0.5);
+  });
+  canvas.dataset.labels = JSON.stringify(spots); // 给自动测试看
+}
+
+let flashTimer;
+function highlight(region) {
+  const b = bounds(region.poly);
+  if (sx(b.x + b.w) < 0 || sy(b.y + b.h) < 0 || sx(b.x) > canvas.clientWidth || sy(b.y) > canvas.clientHeight) resetView(); // 放大后圈在画面外
+  clearTimeout(flashTimer);
+  flash = region.id;
+  draw();
+  flashTimer = setTimeout(() => { flash = null; draw(); }, 1200);
 }
 
 function refresh() {
@@ -90,18 +122,22 @@ function refresh() {
   $('lasso').disabled = !image;
   $('lasso').setAttribute('aria-pressed', drawing);
   $('bundles').replaceChildren(...session.regions.map((r, i) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.style.background = COLORS[i % COLORS.length];
-    b.textContent = `第${i + 1}捆 ${r.items.length} ✕`;
-    b.setAttribute('aria-label', `删除第${i + 1}捆的圈，现有${r.items.length}根`);
-    b.onclick = () => {
+    const chip = document.createElement('div'), show = document.createElement('button'), del = document.createElement('button');
+    chip.style.background = COLORS[i % COLORS.length];
+    show.type = del.type = 'button';
+    show.textContent = `第${i + 1}捆 ${r.items.length}`;
+    show.setAttribute('aria-label', `第${i + 1}捆，${r.items.length}根，点一下看是哪个圈`);
+    show.onclick = () => highlight(r);
+    del.textContent = '✕';
+    del.setAttribute('aria-label', `删除第${i + 1}捆的圈`);
+    del.onclick = () => {
       if (busy) return;
       session.removeRegion(r.id);
       status(session.regions.length ? '已删除这个圈，可以撤销' : '圈都删掉了，恢复整张计数');
       refresh();
     };
-    return b;
+    chip.append(show, del);
+    return chip;
   }));
   draw();
 }

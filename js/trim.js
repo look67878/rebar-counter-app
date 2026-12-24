@@ -3,6 +3,7 @@
 const TOL = 14;        // 和底色差多少以内算同一种颜色
 const BUSY = 0.25;     // 一行里超过这么多不是底色，才算照片内容（状态栏的字很稀）
 const SHARP = 0.6;     // 真正的照片边缘，紧挨着的行应该大部分不是底色
+const BLACK = 16;       // 这么暗算黑边
 const MIN_KEEP = 0.15; // 留下的面积太小就当作没认出来
 
 /** rgba: 像素数据（建议先缩到长边 800 左右）。返回要保留的 {x,y,w,h}。 */
@@ -35,7 +36,15 @@ function span(px, stride, r, byRow) {
       }
       busy[i] = k / m;
     }
-    if (busy[edge] > 0.02) continue; // 最外一行不是纯色，没有边可裁
+    // 最外一行不是纯色：可能是相册的按钮正好压在截图边上，改成只认黑边，条件也更严
+    const strict = busy[edge] > 0.02;
+    if (strict) {
+      for (let i = 0; i < n; i++) {
+        let k = 0;
+        for (let j = 0; j < m; j++) { const p = at(i, j); if (px[p] > BLACK || px[p + 1] > BLACK || px[p + 2] > BLACK) k++; }
+        busy[i] = k / m;
+      }
+    }
     // 最长的一段内容就是照片；状态栏、缩略图条都比它短
     let best = [0, 0], s = -1;
     for (let i = 0; i <= n; i++) {
@@ -45,7 +54,17 @@ function span(px, stride, r, byRow) {
     // 缩小图片时边缘会糊一两行，所以往里看两行，并多裁一行
     const inside = end ? best[1] - 3 : best[0] + 2, outside = end ? best[1] + 1 : best[0] - 2;
     if (busy[inside] < SHARP || busy[Math.max(0, Math.min(n - 1, outside))] > 0.05) continue;
+    if (strict && !blackBand(end ? busy.subarray(best[1] + 1) : busy.slice(0, Math.max(0, best[0] - 1)).reverse(), n)) continue;
     if (end) to = best[1] - 1; else from = best[0] + 1;
   }
   return to - from > 8 ? [start + from, start + to] : [start, start + n];
+}
+
+/** 照片外面这一段（从照片边往外数）是不是黑边加几个小按钮：
+    紧挨照片有一段干净的黑，大部分行几乎全黑，亮的总共也不多。 */
+function blackBand(busy, n) {
+  const clean = Math.max(6, Math.round(n * 0.03));
+  if (busy.length < clean || busy.subarray(0, clean).some((v) => v > 0.05)) return false;
+  const dark = busy.reduce((k, v) => k + (v <= 0.1), 0), lit = busy.reduce((a, v) => a + v, 0);
+  return dark >= 0.6 * busy.length && lit <= 0.15 * busy.length;
 }
