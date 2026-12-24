@@ -8,7 +8,7 @@ const $ = (id) => document.getElementById(id);
 const canvas = $('view'), g = canvas.getContext('2d');
 const MAX_SOURCE = 4096; // 识别用的图最长边：圈选放大时要用原始清晰度，再大 iPhone 画布放不下
 const MAX_VIEW = 2048;   // 显示用的图最长边，拖动时才流畅
-const COLORS = ['#00805a', '#1f6be0', '#a62fb5', '#c92a54', '#0b7f92', '#6544d6'];
+const COLORS = ['#00a86b', '#2f7df6', '#c03fd0', '#d8345f', '#0f9fb5', '#7a5af0'];
 
 const params = new URLSearchParams(location.search);
 const detector = new LocalYoloDetector(params.get('backend') || 'auto');
@@ -259,7 +259,7 @@ async function openPhoto(file) {
     const r = await detector.detect(source);
     session = new Session(r.boxes, Math.max(source.width, source.height));
     remember(r);
-    status(`${trimmed ? '已裁掉四周边框。' : ''}漏了点空处补上，多了点圆点去掉`);
+    status(`${trimmed ? '已裁掉边框 · ' : ''}点空处加，点圆点去掉`);
   });
 }
 

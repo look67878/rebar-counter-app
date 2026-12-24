@@ -1,6 +1,6 @@
 // 离线缓存。改了网页文件或模型后 VERSION 要变，手机才会更新。
 // 公开网站由 tools/deploy_pages.py 自动填；只在本地用时手动加一。
-const VERSION = '22fd0c8fed1e';
+const VERSION = '7d73b5693356';
 // 同一个 github.io 域名下的网站共用缓存空间，所以带前缀，只清理自己的
 const PREFIX = 'rebar-counter-';
 const CACHE = PREFIX + VERSION;

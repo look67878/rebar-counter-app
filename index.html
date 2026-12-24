@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#ffffff">
-<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#14181c">
+<meta name="color-scheme" content="dark">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="点数相机">
 <title>点数相机</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -24,25 +24,12 @@
 </header>
 <main>
   <canvas id="view" aria-label="照片和圆点"></canvas>
-  <section id="home">
-    <div class="start">
-      <label class="btn primary" for="camera">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 7.2 6.5H4A1.5 1.5 0 0 0 2.5 8v10.5A1.5 1.5 0 0 0 4 20h16a1.5 1.5 0 0 0 1.5-1.5V8A1.5 1.5 0 0 0 20 6.5h-3.200L15 4z"/><circle cx="12" cy="13" r="4"/></svg>拍照</label>
-      <label class="btn" for="album">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m3.5 17 5-5 4 4 3-3 5 4.5"/><circle cx="15.5" cy="8.5" r="1.5"/></svg>相册</label>
-    </div>
-    <ol>
-      <li><b>正对端面拍</b><span>让整捆钢筋占满画面</span></li>
-      <li><b>圈一捆</b><span>有好几捆时，绕着一捆画圈，只数圈里的</span></li>
-      <li><b>点一下补漏或去掉</b><span>漏了点空处补上，多了点圆点去掉</span></li>
-    </ol>
-    <p class="privacy">照片只在手机上处理，不会上传</p>
-  </section>
+  <p id="empty">正对钢筋端面拍照，<br>让整捆钢筋占满画面
+    <small>照片只在手机上处理，不会上传<br>仅供测试和个人使用 · <a href="https://github.com/look67878/rebar-counter-app">源码（AGPL-3.0）</a></small></p>
 </main>
 <div id="bundles" aria-label="每捆根数，点一下删除"></div>
 <div id="info" hidden>
   <dl id="details"></dl>
-  <p>仅供测试和个人使用 · <a href="https://github.com/look67878/rebar-counter-app">源码（AGPL-3.0）</a></p>
   <button id="update" type="button">检查更新</button>
 </div>
 <div class="statusbar">
@@ -50,11 +37,11 @@
   <button id="infoBtn" type="button" aria-expanded="false" aria-controls="info" aria-label="技术信息和更新"><span aria-hidden="true">i</span></button>
 </div>
 <nav>
-  <button id="lasso" type="button" aria-pressed="false" disabled>圈一捆</button>
   <button id="undo" type="button" disabled>撤销</button>
-  <button id="reset" type="button">全图</button>
   <label class="primary" for="camera">拍照</label>
   <label for="album">相册</label>
+  <button id="lasso" type="button" aria-pressed="false" disabled>圈一捆</button>
+  <button id="reset" type="button">全图</button>
 </nav>
 <script type="module" src="js/app.js"></script>
 </body>
